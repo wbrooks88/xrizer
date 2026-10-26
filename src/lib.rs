@@ -7,6 +7,8 @@ mod compositor;
 mod graphics_backends;
 mod input;
 mod misc_unknown;
+#[cfg(target_arch = "arm64ec")]
+mod nox18;
 mod openxr_data;
 mod overlay;
 mod overlayview;
@@ -132,8 +134,12 @@ fn init_logging() {
                 }
             }
 
+            #[cfg(not(windows))]
             let state_dir = std::env::var("XDG_STATE_HOME")
                 .or_else(|_| std::env::var("HOME").map(|h| h + "/.local/state"));
+            // %LOCALAPPDATA%\xrizer\xrizer.txt
+            #[cfg(windows)]
+            let state_dir = std::env::var("LOCALAPPDATA");
 
             if let Ok(state) = state_dir {
                 let path = Path::new(&state).join("xrizer");
@@ -250,4 +256,25 @@ pub extern "C" fn HmdSystemFactory(
     _return_code: *mut i32,
 ) -> *mut c_void {
     unimplemented!()
+}
+
+/// The folder this DLL was loaded from.
+#[cfg(windows)]
+pub(crate) fn own_dir() -> Option<std::path::PathBuf> {
+    use std::os::windows::ffi::OsStringExt;
+    unsafe extern "system" {
+        fn GetModuleHandleExW(flags: u32, name: *const u16, module: *mut *mut std::ffi::c_void) -> i32;
+        fn GetModuleFileNameW(module: *mut std::ffi::c_void, name: *mut u16, size: u32) -> u32;
+    }
+    let mut module = std::ptr::null_mut();
+    // GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT
+    if unsafe { GetModuleHandleExW(0x4 | 0x2, own_dir as *const u16, &mut module) } == 0 {
+        return None;
+    }
+    let mut buf = [0u16; 1024];
+    let n = unsafe { GetModuleFileNameW(module, buf.as_mut_ptr(), buf.len() as u32) } as usize;
+    if n == 0 || n >= buf.len() {
+        return None;
+    }
+    std::path::PathBuf::from(std::ffi::OsString::from_wide(&buf[..n])).parent().map(|p| p.to_path_buf())
 }

@@ -9,6 +9,11 @@ use std::fs::File;
 use std::io::{BufRead, BufReader};
 use std::path::Path;
 use std::str::FromStr;
+use std::sync::OnceLock;
+
+/// Struct names in the bindings, for MSVC's member function return convention (see
+/// `msvc_member_sret`). Empty unless building for Windows.
+static STRUCT_RETURNS: OnceLock<std::collections::HashSet<String>> = OnceLock::new();
 use std::sync::LazyLock;
 use syn::parse_quote;
 
@@ -192,7 +197,22 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
         .parse_callbacks(Box::new(Callbacks))
         .generate()?;
 
-    let bindings = process_and_versionify_types(bindings.to_string().parse().unwrap());
+    let bindings_text = bindings.to_string();
+    let windows = std::env::var("CARGO_CFG_TARGET_OS").is_ok_and(|os| os == "windows");
+    STRUCT_RETURNS
+        .set(if windows {
+            Regex::new(r"pub struct (\w+)")
+                .unwrap()
+                .captures_iter(&bindings_text)
+                .map(|c| c[1].to_string())
+                // bitfield enums are structs in Rust but enums (returned in a register) in C++
+                .filter(|n| !n.starts_with('E'))
+                .collect()
+        } else {
+            Default::default()
+        })
+        .unwrap();
+    let bindings = process_and_versionify_types(bindings_text.parse().unwrap());
     let path = Path::new(&std::env::var("OUT_DIR")?).join("bindings.rs");
     std::fs::write(&path, bindings).expect("Couldn't write bindings");
     Ok(())
@@ -609,6 +629,7 @@ fn versionify_interface(
         let syn::Type::BareFn(f) = &mut field.ty else {
             unreachable!();
         };
+        msvc_member_sret(f);
 
         let mut args = f.inputs.iter_mut();
 
@@ -1031,6 +1052,37 @@ struct GeneratedInterfaceData {
     gen_mod: syn::ItemMod,
 }
 
+/// MSVC returns structs from C++ member functions through a hidden pointer passed after `this`
+/// (free functions take it first, which is what an `extern "C"` Rust function does). On Windows,
+/// vtable entries returning a struct become `fn(this, __ret: *mut R, args...) -> *mut R`.
+fn msvc_member_sret(f: &mut syn::TypeBareFn) {
+    let syn::ReturnType::Type(_, ty) = &f.output else {
+        return;
+    };
+    let syn::Type::Path(path) = &**ty else {
+        return;
+    };
+    let name = path.path.segments.last().unwrap().ident.to_string();
+    if !STRUCT_RETURNS.get().unwrap().contains(&name) {
+        return;
+    }
+    let ret: syn::BareFnArg = parse_quote!(__ret: *mut #ty);
+    f.inputs.insert(1, ret);
+    f.output = parse_quote!(-> *mut #ty);
+}
+
+/// The hidden return pointer of a vtable entry changed by `msvc_member_sret`, if it has one.
+fn member_sret_type(f: &syn::TypeBareFn) -> Option<syn::Type> {
+    let arg = f.inputs.iter().nth(1)?;
+    if arg.name.as_ref()?.0 != "__ret" {
+        return None;
+    }
+    let syn::Type::Ptr(p) = &arg.ty else {
+        unreachable!()
+    };
+    Some((*p.elem).clone())
+}
+
 /// Generates traits and other items for the given vtable.
 /// The interface name is of the format "<interface><version>", i.e. "IVRSystem022"
 /// The previous_trait is a trait to generate conversions to. It should have a version number
@@ -1091,15 +1143,24 @@ fn generate_vtable_trait(
             panic!("function {fn_name} missing struct prefix ({struct_prefix})")
         });
         let fn_name = syn::Ident::new(fn_name, field.ident.as_ref().unwrap().span());
-        let fn_output = &f.output;
-
-        let fn_args = f
+        // The function as OpenVR declares it: without the hidden return pointer on Windows.
+        let sret = member_sret_type(f);
+        let logical_output: syn::ReturnType = match &sret {
+            Some(ty) => parse_quote!(-> #ty),
+            None => f.output.clone(),
+        };
+        let fn_output = &logical_output;
+        let logical_inputs: Vec<&syn::BareFnArg> = f
             .inputs
+            .iter()
+            .filter(|arg| arg.name.as_ref().unwrap().0 != "__ret")
+            .collect();
+
+        let fn_args = logical_inputs
             .iter()
             .map(|arg| ty_to_fnarg(&arg.name.as_ref().unwrap().0, &arg.ty));
 
-        let fn_args_names_only = f
-            .inputs
+        let fn_args_names_only = logical_inputs
             .iter()
             .skip(1)
             .map(|arg| &arg.name.as_ref().unwrap().0);
@@ -1109,7 +1170,27 @@ fn generate_vtable_trait(
             parse_quote! { log::trace!(target: "openvr_calls", #s); }
         };
 
-        let bare: syn::ItemFn = {
+        let bare: syn::ItemFn = if sret.is_some() {
+            let params = f
+                .inputs
+                .iter()
+                .map(|arg| ty_to_fnarg(&arg.name.as_ref().unwrap().0, &arg.ty));
+            let call_args = fn_args_names_only.clone();
+            let raw_output = &f.output;
+            parse_quote! {
+                extern "C" fn #fn_name<T: super::#trait_ident>(#(#params),*) #raw_output {
+                    #[cfg(feature = "tracing")]
+                    let _span = tracy_client::span!();
+                    #fn_enter_log
+                    let this = unsafe {
+                        &*(this as *const _ as *const crate::VtableWrapper<super::#interface_ident, T>)
+                    };
+                    let ret = this.wrapped.upgrade().expect("Interface is no more!").#fn_name(#(#call_args),*);
+                    unsafe { __ret.write(ret) };
+                    __ret
+                }
+            }
+        } else {
             let params = fn_args.clone();
             let call_args = fn_args_names_only.clone();
             parse_quote! {
@@ -1166,8 +1247,7 @@ fn generate_vtable_trait(
         let init: TokenStream = parse_quote!(#field_ident: #fn_name_fntable);
         fntable_init.push(init);
 
-        let inputs: Vec<syn::FnArg> = f
-            .inputs
+        let inputs: Vec<syn::FnArg> = logical_inputs
             .iter()
             .map(|arg| {
                 let ident = &arg.name.as_ref().unwrap().0;

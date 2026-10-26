@@ -112,7 +112,18 @@ impl<C: Compositor> OpenXrData<C> {
         #[cfg(all(not(test), feature = "static-openxr"))]
         let entry = xr::Entry::linked(&platform_info).expect("Failed to linked OpenXR loader");
 
-        #[cfg(all(not(test), not(feature = "static-openxr")))]
+        // On Windows, an openxr_loader.dll beside this one first: games don't put one on the
+        // search path, and the one a game ships may be anywhere in its folder.
+        #[cfg(all(not(test), not(feature = "static-openxr"), windows))]
+        let entry = crate::own_dir()
+            .map(|d| d.join("openxr_loader.dll"))
+            .filter(|p| p.exists())
+            .and_then(|p| unsafe { xr::Entry::load_from(&p, &platform_info) }.ok())
+            .map(Ok)
+            .unwrap_or_else(|| unsafe { xr::Entry::load(&platform_info) })
+            .expect("Failed to load OpenXR loader (openxr_loader.dll)");
+
+        #[cfg(all(not(test), not(feature = "static-openxr"), not(windows)))]
         let entry = unsafe { xr::Entry::load(&platform_info) }
             .expect("Failed to load OpenXR loader — is libopenxr-loader installed?");
 
