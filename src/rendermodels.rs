@@ -221,7 +221,7 @@ impl vr::IVRRenderModels006_Interface for RenderModels {
             (*state).mTrackingToComponentRenderModel = xr::Posef::IDENTITY.into();
             (*state).mTrackingToComponentLocal = xr::Posef::IDENTITY.into();
             (*state).uProperties =
-                (vr::EVRComponentProperty::IsVisible | vr::EVRComponentProperty::IsStatic).0;
+                (vr::EVRComponentProperty::IsVisible | vr::EVRComponentProperty::IsStatic).0 as _;
         }
 
         true

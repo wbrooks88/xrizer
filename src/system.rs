@@ -1021,7 +1021,12 @@ impl vr::IVRSystem009On011 for System {
 
         if ret && !event.is_null() {
             let event = unsafe { event.as_mut() }.unwrap();
-            event.eventType = if let Ok(t) = vr::EVREventType::try_from(e.eventType) {
+            // MSVC's C enums are signed, so bindgen makes them i32 on Windows.
+            #[cfg(windows)]
+            let event_type = e.eventType as i32;
+            #[cfg(not(windows))]
+            let event_type = e.eventType;
+            event.eventType = if let Ok(t) = vr::EVREventType::try_from(event_type) {
                 t
             } else {
                 error!("Unhandled event type for 0.9.12: {}", e.eventType);

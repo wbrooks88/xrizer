@@ -1445,7 +1445,7 @@ impl vr::IVROverlay021On024 for OverlayMan {
             input_mode,
             line_input_mode,
             if use_minimal_mode {
-                vr::EKeyboardFlags::Minimal.0
+                vr::EKeyboardFlags::Minimal.0 as _
             } else {
                 0
             },
@@ -1470,7 +1470,7 @@ impl vr::IVROverlay021On024 for OverlayMan {
             input_mode,
             input_line_mode,
             if use_minimal_mode {
-                vr::EKeyboardFlags::Minimal.0
+                vr::EKeyboardFlags::Minimal.0 as _
             } else {
                 0
             },

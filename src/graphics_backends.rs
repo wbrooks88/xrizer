@@ -1,11 +1,25 @@
+#[cfg(windows)]
+mod d3d11;
+#[cfg(not(windows))]
 mod gl;
+#[cfg(not(windows))]
 mod vulkan;
 
+#[cfg(windows)]
+pub use d3d11::D3D11Data;
 use derive_more::{From, TryInto};
+#[cfg(not(windows))]
 pub use gl::GlData;
 use openvr as vr;
 use openxr as xr;
+#[cfg(not(windows))]
 pub use vulkan::VulkanData;
+
+/// The graphics a session runs on before the game has submitted a frame.
+#[cfg(not(windows))]
+pub type TempBackend = VulkanData;
+#[cfg(windows)]
+pub type TempBackend = D3D11Data;
 
 pub trait GraphicsBackend: Into<SupportedBackend> {
     type Api: xr::Graphics + 'static;
@@ -50,6 +64,7 @@ pub trait GraphicsBackend: Into<SupportedBackend> {
     ) -> xr::Extent2Di;
 }
 
+#[cfg(not(windows))]
 #[derive(macros::Backends, TryInto, From)]
 #[try_into(owned, ref)]
 #[allow(clippy::large_enum_variant)]
@@ -58,6 +73,15 @@ pub enum SupportedBackend {
     OpenGL(GlData),
     #[cfg(test)]
     Fake(crate::compositor::FakeGraphicsData),
+}
+
+/// On Windows the games are Direct3D 11 (under Wine on a Mac, through DXMT, with no Vulkan under
+/// them to take).
+#[cfg(windows)]
+#[derive(macros::Backends, TryInto, From)]
+#[try_into(owned, ref)]
+pub enum SupportedBackend {
+    D3D11(D3D11Data),
 }
 
 impl<B> GraphicsEnum<B> for SupportedBackend
@@ -108,6 +132,20 @@ pub trait WithAnyGraphicsOwned<G>: WithAnyGraphicsParams {
 }
 
 impl SupportedBackend {
+    #[cfg(windows)]
+    pub fn is_texture_type_supported(texture_type: vr::ETextureType) -> bool {
+        matches!(texture_type, vr::ETextureType::DirectX)
+    }
+
+    #[cfg(windows)]
+    pub fn new(texture: &vr::Texture_t, _bounds: vr::VRTextureBounds_t) -> Option<Self> {
+        match texture.eType {
+            vr::ETextureType::DirectX => D3D11Data::new(texture.handle).map(Self::D3D11),
+            other => panic!("Unsupported texture type: {other:?}"),
+        }
+    }
+
+    #[cfg(not(windows))]
     pub fn is_texture_type_supported(texture_type: vr::ETextureType) -> bool {
         match texture_type {
             vr::ETextureType::Vulkan | vr::ETextureType::OpenGL => true,
@@ -117,6 +155,7 @@ impl SupportedBackend {
         }
     }
 
+    #[cfg(not(windows))]
     pub fn new(texture: &vr::Texture_t, _bounds: vr::VRTextureBounds_t) -> Option<Self> {
         match texture.eType {
             vr::ETextureType::Vulkan => {

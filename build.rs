@@ -19,12 +19,13 @@ fn main() -> Result<(), anyhow::Error> {
     // The android and macos platforms have been omitted, since we are currently uninterested in supporting them.
 
     let vrclient_name = match (target_os, target_arch) {
-        ("windows", "x86_64") => "vrclient_x64",
+        // ARM64EC: ARM code that loads into an x86_64 game, as the game's vrclient_x64.
+        ("windows", "x86_64") | ("windows", "arm64ec") => "vrclient_x64",
         _ => "vrclient",
     };
 
     let platform_location = match (target_os, target_arch) {
-        ("windows", "x86") | ("windows", "x86_64") => "bin/",
+        ("windows", "x86") | ("windows", "x86_64") | ("windows", "arm64ec") => "bin/",
         ("linux", "x86") => "bin/",
         ("linux", "x86_64") => "bin/linux64/",
         ("linux", "aarch64") => "bin/linuxarm64/",

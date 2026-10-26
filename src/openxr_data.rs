@@ -1,6 +1,6 @@
 use crate::{
     clientcore::{Injected, Injector},
-    graphics_backends::{GraphicsBackend, VulkanData, supported_apis_enum},
+    graphics_backends::{GraphicsBackend, TempBackend, supported_apis_enum},
 };
 use derive_more::Deref;
 use glam::f32::{Quat, Vec3};
@@ -128,6 +128,10 @@ impl<C: Compositor> OpenXrData<C> {
         let mut exts = xr::ExtensionSet::default();
         exts.khr_vulkan_enable = supported_exts.khr_vulkan_enable;
         exts.khr_opengl_enable = supported_exts.khr_opengl_enable;
+        #[cfg(windows)]
+        {
+            exts.khr_d3d11_enable = supported_exts.khr_d3d11_enable;
+        }
         exts.khr_convert_timespec_time = supported_exts.khr_convert_timespec_time;
         exts.ext_hand_tracking = supported_exts.ext_hand_tracking;
         exts.khr_visibility_mask = supported_exts.khr_visibility_mask;
@@ -401,8 +405,12 @@ supported_apis_enum!(pub enum GraphicalSession: Session);
 impl std::fmt::Display for GraphicalSession {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            #[cfg(not(windows))]
             GraphicalSession::Vulkan(_) => f.write_str("GraphicalSession::Vulkan"),
+            #[cfg(not(windows))]
             GraphicalSession::OpenGL(_) => f.write_str("GraphicalSession::OpenGL"),
+            #[cfg(windows)]
+            GraphicalSession::D3D11(_) => f.write_str("GraphicalSession::D3D11"),
             #[cfg(test)]
             GraphicalSession::Fake(_) => f.write_str("GraphicalSession::Fake"),
         }
@@ -452,7 +460,7 @@ pub struct SessionData {
     /// Note that it also important that this comes after all members which internally use a xr::Session
     /// \- structs are dropped in declaration order, and if we drop our temporary Vulkan data
     /// before the session, the runtime will likely be very unhappy.
-    temp_vulkan: Option<VulkanData>,
+    temp_vulkan: Option<TempBackend>,
 }
 
 #[derive(Debug)]
@@ -473,6 +481,7 @@ impl SessionData {
     ) -> Result<(Self, xr::FrameWaiter, FrameStream), SessionCreationError> {
         let info;
         let (temp_vulkan, info) = if let Some(info) = create_info {
+            #[cfg(not(windows))]
             if let SessionCreateInfo::Vulkan(info) = info {
                 // Monado seems to (incorrectly) give validation errors unless we call this.
                 let pd =
@@ -481,8 +490,8 @@ impl SessionData {
             }
             (None, info)
         } else {
-            let vk = VulkanData::new_temporary(instance, system_id);
-            info = SessionCreateInfo::from_info::<xr::Vulkan>(vk.session_create_info());
+            let vk = TempBackend::new_temporary(instance, system_id);
+            info = SessionCreateInfo::from_info::<<TempBackend as GraphicsBackend>::Api>(vk.session_create_info());
             (Some(vk), &info)
         };
 

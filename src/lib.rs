@@ -16,7 +16,14 @@ mod settings;
 mod system;
 
 #[cfg(not(test))]
+#[cfg(not(windows))]
 mod error_dialog;
+#[cfg(windows)]
+mod error_dialog {
+    pub fn dialog(error: String, backtrace: std::backtrace::Backtrace) {
+        log::error!("{error}\n{backtrace}");
+    }
+}
 
 use clientcore::ClientCore;
 use openvr as vr;

@@ -68,9 +68,8 @@ impl<C: openxr_data::Compositor> Input<C> {
             std::mem::swap(&mut pos.x, &mut pos.z);
             pos.z = -pos.z;
 
-            let r = &mut *rot;
-            std::mem::swap(&mut r.x, &mut r.z);
-            rot.z = -rot.z;
+            // x and z swapped, then z negated (glam's Quat has fields of its own, without SIMD)
+            rot = Quat::from_xyzw(rot.z, rot.y, -rot.x, rot.w);
 
             if hand == Hand::Left {
                 pos.x = -pos.x;
