@@ -38,6 +38,18 @@
   "metadata": {
     "description": "Arm64EC Windows MSVC, no x18 (neutron on macOS)",
     "host_tools": false,
+    "standard_library_support": {
+      "default": [
+        "core",
+        "alloc",
+        "std"
+      ],
+      "supported": [
+        "core",
+        "alloc",
+        "std"
+      ]
+    },
     "std": true,
     "tier": 2
   },
